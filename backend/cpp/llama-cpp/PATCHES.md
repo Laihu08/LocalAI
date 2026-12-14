@@ -80,6 +80,7 @@ description. `patch` ignores all of it.
 | `0109-cuda-ssm-conv-prefill.patch` | CUDA prompt processing for state space models. Read the input and convolution state in one kernel. Set `LLAMA_LOCALAI_SSM_CONV_PREFILL=0` or `localai_ssm_conv_prefill:false` to use the upstream path. |
 | `0110-resident-experts.patch` | With automatic memory fitting, keep Qwen4 Q8_0 experts in RAM when the mapped embedding table would otherwise trigger disk streaming. See "Rules for 0110" for GPU, memory and context limits. |
 | `0111-auto-mtp-fit.patch` | When LocalAI detects an embedded MTP head at load time, prefer the placement from 0110 if it fits. Explicit drafting settings take priority. |
+| `0112-sophon.patch` | Load the DuplexJev audio projector, checkpoint audio and reasoning prefixes, and stream Sophon-TTS-Flash voices. |
 
 ## Runtime switches
 
@@ -5036,3 +5037,29 @@ tokens. Some logits differed after the four-token tail. Assigning the
 first 13 routed layers to the CPU instead of the last 13 changed one
 top token in the uncached comparison. Treat a different placement as
 a change that can affect generated text.
+
+## Rules for 0112 (Sophon Realtime v2)
+
+This patch adapts the [Sophon runtime changes](https://huggingface.co/adventists-ai/Sophon-Realtime-v2-29B-GGUF/blob/1e638bc95868c1a267dda6e6da1fc9edfb650420/patches/llama.cpp-sophon.patch)
+for preconverted GGUF files. Keep the Apache 2.0 license in
+`patches/0112-LICENSE` with the patch. The backend uses the existing
+`prepare.sh` patch loop. The patched mtmd header defines
+`MTMD_LOCALAI_SOPHON` so unpatched forks can omit the extension.
+
+- DuplexJev uses a Qwen3-ASR encoder with a stacked projector. Require both
+  RMSNorm tensors on that path. Ordinary Qwen3-ASR still requires both biases.
+- Only DuplexJev completion tasks add checkpoints around audio and before
+  the reasoning tail. Preserve the score boundary and paged prefill limits.
+- Sophon-TTS-Flash r15 identifies itself as `Talker`. Check for the
+  `chelsie` and `brand_en` codec tokens before enabling named voices.
+  Each request owns its voice. Stream the first eight frames, then ten
+  at a time. Flush any remainder when generation ends. Other Qwen3-TTS
+  requests keep the full decoder window.
+
+After `prepare.sh`, run this check from the backend directory.
+
+```sh
+c++ -std=c++17 -Illama.cpp/include -Illama.cpp/ggml/include \
+    -Illama.cpp/tools/mtmd tests/sophon.cpp -o llama.cpp/sophon-test
+llama.cpp/sophon-test
+```
